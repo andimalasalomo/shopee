@@ -942,9 +942,10 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
             const selectorPuzzleImg = "div.Mcqxdt > div:nth-child(2) canvas, div[style*='width: 280px; height: 150px;'] > div:nth-child(2) canvas";
             // captcha slider track
             const selectorSlider = "div.HrMY5p > div.F0XJ1W";
+
             // captcha puzzle handle (Tombol untuk ditarik)
             const selectorPuzzle = "div.HrMY5p > div.F0XJ1W > div";
-            
+
             // captcha title
             const selectorTitleCaptcha = "div.V6-hK9 > h1, h1.p6LilS";
 
@@ -1025,38 +1026,38 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
 
                     // 2. MONITORING GAMBAR (BASE64) VIA CANVAS toDataURL
                     // captcha svg
-                    // let currentSrc = null;
-                    // try {
-                    //   currentSrc = await page.evaluate((sel) => {
-                    //     const canvas = document.querySelector(sel);
-                    //     if (!canvas) return null;
-
-                    //     // Mengambil data murni dari buffer canvas, bebas dari efek rendering layar
-                    //     const dataUrl = canvas.toDataURL("image/png");
-
-                    //     // Jika canvas belum selesai digambar (kosong), string base64 akan sangat pendek (di bawah 1000 karakter)
-                    //     if (dataUrl.length < 5000) return null;
-
-                    //     return dataUrl;
-                    //   }, selectorImg);
-                    // } catch (err) { }
-
-                    // captcha img
                     let currentSrc = null;
                     try {
                         currentSrc = await page.evaluate((sel) => {
-                            const img = document.querySelector(sel);
-                            if (!img) return null;
+                            const canvas = document.querySelector(sel);
+                            if (!canvas) return null;
 
-                            // Mengambil attribute src langsung dari tag image
-                            const dataUrl = img.src;
+                            // Mengambil data murni dari buffer canvas, bebas dari efek rendering layar
+                            const dataUrl = canvas.toDataURL("image/png");
 
-                            // Jika string src kosong atau terlalu pendek, abaikan
-                            if (!dataUrl || dataUrl.length < 100) return null;
+                            // Jika canvas belum selesai digambar (kosong), string base64 akan sangat pendek (di bawah 1000 karakter)
+                            if (dataUrl.length < 5000) return null;
 
                             return dataUrl;
                         }, selectorImg);
                     } catch (err) { }
+
+                    // captcha img
+                    // let currentSrc = null;
+                    // try {
+                    //     currentSrc = await page.evaluate((sel) => {
+                    //         const img = document.querySelector(sel);
+                    //         if (!img) return null;
+
+                    //         // Mengambil attribute src langsung dari tag image
+                    //         const dataUrl = img.src;
+
+                    //         // Jika string src kosong atau terlalu pendek, abaikan
+                    //         if (!dataUrl || dataUrl.length < 100) return null;
+
+                    //         return dataUrl;
+                    //     }, selectorImg);
+                    // } catch (err) { }
 
                     if (currentSrc) {
                         if (currentSrc) { // Pengganti kurung kurawal if(srcIdx !== -1)
@@ -1127,7 +1128,7 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
                                             const sliderNode = await client
                                                 .send("DOM.querySelector", {
                                                     nodeId: root.nodeId,
-                                                    selector: selectorSlider,
+                                                    selector: selectorPuzzle, // <-- MENGGUNAKAN HANDLE BUKAN TRACK
                                                 })
                                                 .catch(() => null);
 
