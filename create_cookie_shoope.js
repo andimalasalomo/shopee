@@ -914,7 +914,7 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
 
             //img captcha
             captchaElement = await page.waitForSelector(
-                "#modal aside h1",
+                "canvas[width='280'], canvas.huStQl, div.S2v82b > h1, h1.WYsV1u, #modal aside h1",
                 { timeout: 15000 }
             );
 
@@ -937,17 +937,17 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
 
             // Menggunakan selector yang lebih kuat dan tahan banting untuk elemen canvas
             // captcha svg (Background Image)
-            const selectorImg = "div.Mcqxdt > div:nth-child(1) > canvas, div[style*='width: 280px; height: 150px;'] > div:nth-child(1) canvas";
+            const selectorImg = "canvas[width='280'], canvas.huStQl, div.Epdz5t > div:nth-child(1) > canvas, div.Mcqxdt > div:nth-child(1) > canvas, div[style*='width: 280px; height: 150px;'] > div:nth-child(1) canvas";
             // captcha puzzle piece (The small draggable image)
-            const selectorPuzzleImg = "div.Mcqxdt > div:nth-child(2) canvas, div[style*='width: 280px; height: 150px;'] > div:nth-child(2) canvas";
+            const selectorPuzzleImg = "div.HHGnve, div.Epdz5t > div:nth-child(2), div[style*='width: 280px; height: 150px;'] > div:nth-child(2), div.Mcqxdt > div:nth-child(2)";
             // captcha slider track
-            const selectorSlider = "div.HrMY5p > div.F0XJ1W";
+            const selectorSlider = "div._3vcFqg, div.n\\+CPlp > div._3vcFqg, div[style*='width: 40px'][style*='height: 40px'][style*='transform: translateX'], div.HrMY5p > div.F0XJ1W";
 
             // captcha puzzle handle (Tombol untuk ditarik)
-            const selectorPuzzle = "div.HrMY5p > div.F0XJ1W > div";
+            const selectorPuzzle = "div._3vcFqg, div.n\\+CPlp > div._3vcFqg, div[style*='width: 40px'][style*='height: 40px'][style*='transform: translateX'], div.HrMY5p > div.F0XJ1W > div";
 
             // captcha title
-            const selectorTitleCaptcha = "div.V6-hK9 > h1, h1.p6LilS";
+            const selectorTitleCaptcha = "div.S2v82b > h1, h1.WYsV1u, div.HoiUd4 h1, div.V6-hK9 > h1, h1.p6LilS, h1.GgHqDM";
 
             await moveBrowser("show");
             console.log(
@@ -1219,11 +1219,11 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
                                     const sPI = attrPI[attrPI.indexOf("style") + 1] || "";
 
                                     const pX =
-                                        sP.match(/translateX\([^)]+\)/)?.[0] || "translateX(0px)";
+                                        sP.match(/translateX\([^)]+\)/)?.[0] || sPI.match(/translateX\([^)]+\)/)?.[0] || "translateX(0px)";
                                     const pY =
-                                        sP.match(/translateY\([^)]+\)/)?.[0] || "translateY(0px)";
+                                        sPI.match(/translateY\([^)]+\)/)?.[0] || sP.match(/translateY\([^)]+\)/)?.[0] || "translateY(0px)";
                                     const pR =
-                                        sPI.match(/rotate\([^)]+\)/)?.[0] || "rotate(0deg)";
+                                        sPI.match(/rotate\([^)]+\)/)?.[0] || sP.match(/rotate\([^)]+\)/)?.[0] || "rotate(0deg)";
 
                                     lastPuzzleStyle = `#puzzleContainer\n${pX}\n${pY}\ntransform: ${pR}`;
                                 }
