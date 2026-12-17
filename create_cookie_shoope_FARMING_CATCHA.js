@@ -42,6 +42,34 @@ const EDGE_PATH = process.platform === 'darwin'
 // ================= UTIL =================
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function getGoogleButtonCenter(cdpSession) {
+  const { result } = await cdpSession.send("Runtime.evaluate", {
+    expression: `(() => {
+      const buttons = [...document.querySelectorAll("button")];
+      const googleBtn = buttons.find((btn) => {
+        const hasGoogleIcon = !!btn.querySelector(".social-white-google-png, .social-white-google");
+        const hasGoogleText = (btn.innerText || btn.textContent || "").trim() === "Google";
+        const isFacebook =
+          !!btn.querySelector(".social-white-fb-blue-png") ||
+          (btn.innerText || btn.textContent || "").trim().toLowerCase().includes("facebook");
+        return !isFacebook && (hasGoogleIcon || hasGoogleText);
+      });
+
+      if (!googleBtn) return null;
+      const rect = googleBtn.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+    })()`,
+    returnByValue: true,
+  });
+
+  return result?.value || null;
+}
+
 if (!fs.existsSync(COOKIE_DIR)) fs.mkdirSync(COOKIE_DIR);
 
 // ================= DATABASE =================
@@ -367,12 +395,15 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
 
     // ---------- LOGIN TOMBOL GOOGLE (REVISED ANTI-GLITCH) ----------
 
-    // 1. PASANG PERANGKAP (Menunggu Popup Muncul secara Normal)
+    // ---------- LOGIN TOMBOL GOOGLE (SAFE TIMEOUT & NO CRASH) ----------
+    let newPage = null;
+    let popupTimedOut = false;
 
-    const targetCreatedPromise = new Promise((resolve, reject) => {
+    const targetCreatedPromise = new Promise((resolve) => {
       const timeout = setTimeout(() => {
         browser.off("targetcreated", listener);
-        reject(new Error("Popup Timeout"));
+        popupTimedOut = true;
+        resolve(null); // Resolve null agar tidak memicu unhandledRejection fatal
       }, 15000);
 
       const listener = async (target) => {
@@ -382,139 +413,129 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
         browser.off("targetcreated", listener);
 
         try {
-          const newPage = await target.page();
-          const session = await target.createCDPSession();
+          const p = await target.page();
+          if (!p) return resolve(null);
 
-          // Gunakan CDP untuk menghapus jejak webdriver di popup secara paksa & Ganti Title
+          const session = await target.createCDPSession();
           await session.send("Page.addScriptToEvaluateOnNewDocument", {
             source: `
-                    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                    setInterval(() => {
-                      const prefix = "[WORKER ${WORKER_ID}]";
-                      if (!document.title.startsWith(prefix)) {
-                        document.title = prefix + " - " + document.title.replace(/^\\[WORKER \\d+\\] - /, "");
-                      }
-                    }, 500);
-                `,
+              Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+              setInterval(() => {
+                const prefix = "[WORKER ${WORKER_ID}]";
+                if (!document.title.startsWith(prefix)) {
+                  document.title = prefix + " - " + document.title.replace(/^\\[WORKER \\d+\\] - /, "");
+                }
+              }, 500);
+            `,
           });
 
-          resolve(newPage);
+          resolve(p);
         } catch (e) {
-          console.log("Gagal mengamankan popup via CDP:", e.message);
-          resolve(null); // resolve with null so it can be caught
+          console.log("⚠️ Gagal mengamankan popup via CDP:", e.message);
+          resolve(null);
         }
       };
 
       browser.on("targetcreated", listener);
     });
 
-    // --- [REVISI: PURE CDP READINESS CHECK SEBELUM KLIK] ---
+    // Cegah unhandledRejection jika promise reject di luar konteks
+    targetCreatedPromise.catch(() => {});
+
     const clientG = await page.target().createCDPSession();
+    let googleClicked = false;
 
     try {
       console.log("⏳ Menunggu Shopee & SDK Google siap (Pure CDP)...");
-
-      let isReady = false;
       const startTime = Date.now();
 
-      while (!isReady && Date.now() - startTime < 15000) {
-        // Timeout 15 detik
-        // 1. Cek apakah Document sudah 'complete'
+      while (!googleClicked && Date.now() - startTime < 15000) {
         const { result } = await clientG.send("Runtime.evaluate", {
           expression: "document.readyState === 'complete'",
         });
 
-        // 2. AMBIL ROOT DOCUMENT (Wajib ada agar variabel 'root' terdefinisi)
-        const { root } = await clientG.send("DOM.getDocument", { depth: -1 });
+const coords = result.value ? await getGoogleButtonCenter(clientG) : null;
 
-        // 3. CARI NODE ID (Gunakan variabel 'root' yang baru diambil di atas)
-        const { nodeId } = await clientG.send("DOM.querySelector", {
-          nodeId: root.nodeId,
-          selector:
-            ".E1LjPA > button:nth-child(2), button.vv9870, .social-white-google",
-        });
+      if (coords) {
+        await delay(1200 + Math.random() * 800);
 
-        if (result.value && nodeId) {
-          // 3. JEDA EXTRA (Crucial): Berikan waktu 1-2 detik agar event listener terpasang
-          // Seringkali tombol muncul tapi fungsinya belum "nempel" (hydration)
-          await delay(1500 + Math.random() * 1000);
-          isReady = true;
+        const freshCoords = await getGoogleButtonCenter(clientG);
+        if (!freshCoords) {
+          await delay(500);
+          continue;
+        }
 
-          // Ambil koordinat setelah yakin ready
-          const { model } = await clientG.send("DOM.getBoxModel", { nodeId });
-          const x = (model.content[0] + model.content[2]) / 2;
-          const y = (model.content[1] + model.content[5]) / 2;
+        const { x, y } = freshCoords;
+        console.log(
+          `🎯 Tombol Google ditemukan! Menembak koordinat: ${Math.round(x)}, ${Math.round(y)}`,
+        );
 
-          console.log(
-            `🎯 Shopee Ready! Menembak koordinat: ${Math.round(x)}, ${Math.round(y)}`,
-          );
-
-          // --- EKSEKUSI KLIK HARDWARE ---
-          const steps = 5;
-          for (let i = 1; i <= steps; i++) {
-            await clientG.send("Input.dispatchMouseEvent", {
-              type: "mouseMoved",
-              x: x + (Math.random() * 10 - 5),
-              y: y + (Math.random() * 10 - 5),
-              button: "none",
-            });
-            await delay(20 + Math.random() * 30);
-          }
-
-          // 2. Berhenti sejenak di atas tombol
+        for (let i = 1; i <= 5; i++) {
           await clientG.send("Input.dispatchMouseEvent", {
             type: "mouseMoved",
-            x,
-            y,
+            x: x + (Math.random() * 10 - 5),
+            y: y + (Math.random() * 10 - 5),
+            button: "none",
           });
-          await delay(150 + Math.random() * 100);
-
-          // 3. Tekan (Mouse Pressed)
-          await clientG.send("Input.dispatchMouseEvent", {
-            type: "mousePressed",
-            x,
-            y,
-            button: "left",
-            clickCount: 1,
-          });
-
-          // 4. Jeda tahan
-          await delay(80 + Math.random() * 60);
-
-          // 5. Lepas (Mouse Released)
-          await clientG.send("Input.dispatchMouseEvent", {
-            type: "mouseReleased",
-            x,
-            y,
-            button: "left",
-            clickCount: 1,
-          });
-          // --- [AKHIR DARI PENGGANTIAN] ---
-        } else {
-          await delay(500);
+          await delay(20 + Math.random() * 30);
         }
+
+        await clientG.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x,
+          y,
+        });
+        await delay(150 + Math.random() * 100);
+
+        await clientG.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x,
+          y,
+          button: "left",
+          clickCount: 1,
+        });
+        await delay(80 + Math.random() * 60);
+        await clientG.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x,
+          y,
+          button: "left",
+          clickCount: 1,
+        });
+
+        googleClicked = true;
+      } else {
+        await delay(500);
       }
 
-      if (!isReady)
-        throw new Error("Shopee tidak kunjung siap setelah 15 detik");
+      }
+
+      if (!googleClicked) {
+        console.log("⚠️ Tombol Google tidak ditemukan / belum siap dalam 15 detik.");
+      }
     } catch (err) {
       console.error("❌ Gagal interaksi Google:", err.message);
     } finally {
-      await clientG.detach();
+      await clientG.detach().catch(() => {});
     }
 
-    // 7. TUNGGU HASIL DARI PERANGKAP (targetCreatedPromise)
-    let newPage;
-    try {
-      newPage = await targetCreatedPromise;
-      console.log("✅ Popup Google berhasil ditangkap dan diamankan via CDP.");
-
-      // Pastikan popup ditaruh di depan
-      await newPage.bringToFront();
-    } catch (err) {
-      console.log("❌ Popup tidak muncul:", err.message);
+    // Jika tombol Google sama sekali tidak terklik, langsung tutup browser & kembalikan gagal
+    if (!googleClicked) {
+      await browser.close().catch(() => {});
+      return { success: false };
     }
 
+    // Tunggu popup muncul
+    newPage = await targetCreatedPromise;
+
+    if (!newPage || popupTimedOut) {
+      console.log("❌ Popup Google tidak muncul / timeout. Menutup browser & lanjut...");
+      await browser.close().catch(() => {});
+      return { success: false };
+    }
+
+    console.log("✅ Popup Google berhasil ditangkap dan diamankan via CDP.");
+    await newPage.bringToFront().catch(() => {});
     // await delay(99999);
 
     // --- INPUT EMAIL & PASSWORD ---
@@ -661,95 +682,71 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
 
       const finalClientG = await page.target().createCDPSession();
       try {
-        const { root: fRoot } = await finalClientG.send("DOM.getDocument", {
-          depth: -1,
-        });
-        const { nodeId: fNodeId } = await finalClientG.send(
-          "DOM.querySelector",
-          {
-            nodeId: fRoot.nodeId,
-            selector:
-              ".E1LjPA > button:nth-child(2), button.vv9870, .social-white-google",
-          },
-        );
+let secondCoords = null;
+      for (let i = 0; i < 5; i++) {
+        secondCoords = await getGoogleButtonCenter(finalClientG);
+        if (secondCoords) break;
+        await delay(1000);
+      }
 
-        if (fNodeId) {
-          const secondPopupPromise = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => {
-              browser.off("targetcreated", listener);
-              reject(new Error("Timeout menunggu popup kedua (15 detik)"));
-            }, 15000);
+if (secondCoords) {
+        const { x: xf, y: yf } = secondCoords;
 
-            const listener = async (t) => {
-              if (t.type() !== "page") return; // Abaikan jika bukan page
+        const secondPopupPromise = new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            browser.off("targetcreated", listener);
+            reject(new Error("Timeout menunggu popup kedua (15 detik)"));
+          }, 15000);
 
-              clearTimeout(timeout);
-              browser.off("targetcreated", listener);
+          const listener = async (t) => {
+            if (t.type() !== "page") return;
 
-              try {
-                const p = await t.page();
+            clearTimeout(timeout);
+            browser.off("targetcreated", listener);
 
-                // Tambahkan script untuk menghilangkan jejak webdriver dan mengganti title popup kedua
-                const s = await p.target().createCDPSession();
-                await s.send("Page.addScriptToEvaluateOnNewDocument", {
-                  source: `
-                          Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                          setInterval(() => {
-                            const prefix = "[WORKER ${WORKER_ID}]";
-                            if (!document.title.startsWith(prefix)) {
-                              document.title = prefix + " - " + document.title.replace(/^\\[WORKER \\d+\\] - /, "");
-                            }
-                          }, 500);
-                      `,
-                });
-
-                resolve(p);
-              } catch (err) {
-                reject(err);
-              }
-            };
-
-            browser.on("targetcreated", listener);
-          });
-
-          // Tambahkan retry/delay jika node belum punya box model
-          let boxModel = null;
-          for (let i = 0; i < 5; i++) {
             try {
-              const { model } = await finalClientG.send("DOM.getBoxModel", { nodeId: fNodeId });
-              boxModel = model;
-              break;
-            } catch (e) {
-              await delay(1000);
+              const p = await t.page();
+              const s = await p.target().createCDPSession();
+              await s.send("Page.addScriptToEvaluateOnNewDocument", {
+                source: `
+                  Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+                  setInterval(() => {
+                    const prefix = "[WORKER ${WORKER_ID}]";
+                    if (!document.title.startsWith(prefix)) {
+                      document.title = prefix + " - " + document.title.replace(/^\\[WORKER \\d+\\] - /, "");
+                    }
+                  }, 500);
+                `,
+              });
+
+              resolve(p);
+            } catch (err) {
+              reject(err);
             }
-          }
+          };
 
-          if (!boxModel) {
-            throw new Error("Gagal mendapatkan koordinat tombol Google pada klik kedua.");
-          }
+          browser.on("targetcreated", listener);
+        });
 
-          const xf = (boxModel.content[0] + boxModel.content[2]) / 2;
-          const yf = (boxModel.content[1] + boxModel.content[5]) / 2;
+        await finalClientG.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: xf,
+          y: yf,
+          button: "left",
+          clickCount: 1,
+        });
+        await delay(150);
+        await finalClientG.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: xf,
+          y: yf,
+          button: "left",
+          clickCount: 1,
+        });
 
-          await finalClientG.send("Input.dispatchMouseEvent", {
-            type: "mousePressed",
-            x: xf,
-            y: yf,
-            button: "left",
-            clickCount: 1,
-          });
-          await delay(150);
-          await finalClientG.send("Input.dispatchMouseEvent", {
-            type: "mouseReleased",
-            x: xf,
-            y: yf,
-            button: "left",
-            clickCount: 1,
-          });
-
-          // 2. TANGKAP POPUP KEDUA
-          console.log("⏳ Menunggu popup kedua muncul...");
-          const secondPopup = await secondPopupPromise;
+        // 2. TANGKAP POPUP KEDUA
+        console.log("⏳ Menunggu popup kedua muncul...");
+        const secondPopup = await secondPopupPromise;
           console.log("📱 Popup Pemilihan Email muncul.");
 
           const clientSelectEmail = await secondPopup
@@ -861,14 +858,12 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
       }
     }
 
-    // ---------- SHOPEE SETUJU (ULTRA SAFE CDP METHOD) ----------
+// ---------- SHOPEE SETUJU (ULTRA SAFE CDP METHOD) ----------
     try {
       let setujuClicked = false;
       const startSetuju = Date.now();
 
-      while (Date.now() - startSetuju < 3000) { // Dikurangi dari 5000ms
-        // Timeout 8 detik
-        // Gunakan XPath untuk mencari tombol dengan teks variasi bahasa
+      while (Date.now() - startSetuju < 3000) {
         const [btnSetuju] = await page.$$(
           "xpath///button[contains(., 'Setuju') or contains(., 'Agree') or contains(., 'Confirm') or contains(., 'Lanjutkan')]",
         );
@@ -885,7 +880,6 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
               `🚀 Klik tombol Setuju di koordinat: ${startX}, ${startY}`,
             );
 
-            // Simpulkan klik manusia melalui CDP
             await client.send("Input.dispatchMouseEvent", {
               type: "mousePressed",
               x: startX,
@@ -909,11 +903,23 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
             break;
           }
         }
-        await delay(800); // Polling interval
+        await delay(800);
       }
 
       if (setujuClicked) {
         console.log("✅ Tombol Setuju BERHASIL diklik via CDP");
+
+        // Beri jeda singkat agar redirect URL setelah klik Setuju sempat terjadi
+        await delay(1500);
+        const currentUrlAfterSetuju = page.url();
+
+        if (currentUrlAfterSetuju.includes("signup-bind-phone")) {
+          console.log(
+            `⛔ Terdeteksi URL bind phone (${currentUrlAfterSetuju}). Menutup browser & lanjut akun berikutnya...`,
+          );
+          await browser.close().catch(() => {});
+          return { success: false };
+        }
       } else {
         console.log("ℹ️ Tombol Setuju tidak muncul/ditemukan");
       }
@@ -921,7 +927,7 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
       console.log("⚠️ Gagal memproses klik Setuju via CDP:", err.message);
     }
 
-    await delay(1000); // Dikurangi dari 3000ms
+    await delay(1000);
 
     const elapsedIUnderstand = ((Date.now() - startTimeIUnderstand) / 1000).toFixed(2);
     console.log(`⏱️ Durasi pengecekan paralel: ${elapsedIUnderstand} detik`);

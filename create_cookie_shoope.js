@@ -353,15 +353,16 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
         // 1. PASANG PERANGKAP (Menunggu Popup Muncul secara Normal)
 
         const targetCreatedPromise = new Promise((resolve, reject) => {
-            const timeout = setTimeout(
-                () => reject(new Error("Popup Timeout")),
-                15000,
-            );
+            const timeout = setTimeout(() => {
+                browser.off("targetcreated", listener);
+                reject(new Error("Popup Timeout"));
+            }, 25000);
 
-            // Menggunakan event targetcreated adalah standar industri yang aman,
-            // tapi rahasianya ada di apa yang kita lakukan SETELAH target tercipta.
-            browser.once("targetcreated", async (target) => {
+            const listener = async (target) => {
                 if (target.type() !== "page") return;
+
+                clearTimeout(timeout);
+                browser.off("targetcreated", listener);
 
                 try {
                     const newPage = await target.page();
@@ -376,13 +377,16 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
                 `,
                     });
 
-                    clearTimeout(timeout);
                     resolve(newPage);
                 } catch (e) {
                     console.log("Gagal mengamankan popup via CDP:", e.message);
+                    resolve(null);
                 }
-            });
+            };
+
+            browser.on("targetcreated", listener);
         });
+        targetCreatedPromise.catch(() => {});
 
         // --- [REVISI: PURE CDP READINESS CHECK SEBELUM KLIK] ---
         const clientG = await page.target().createCDPSession();
@@ -407,7 +411,7 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
                 const { nodeId } = await clientG.send("DOM.querySelector", {
                     nodeId: root.nodeId,
                     selector:
-                        ".E1LjPA > button:nth-child(2), button.vv9870, .social-white-google",
+                        "button:has(.social-white-google-png), .Fo1g7p > button:nth-child(2), .social-white-google-png, .E1LjPA > button:nth-child(2), button.vv9870, .social-white-google",
                 });
 
                 if (result.value && nodeId) {
@@ -643,7 +647,7 @@ async function loginShopee(email, password, id_akun, id_worker, lang) {
                     {
                         nodeId: fRoot.nodeId,
                         selector:
-                            ".E1LjPA > button:nth-child(2), button.vv9870, .social-white-google",
+                            "button:has(.social-white-google-png), .Fo1g7p > button:nth-child(2), .social-white-google-png, .E1LjPA > button:nth-child(2), button.vv9870, .social-white-google",
                     },
                 );
 
